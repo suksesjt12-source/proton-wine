@@ -393,10 +393,10 @@ public class WineActivity extends Activity
         {
             Log.i( LOGTAG, String.format( "destroy hwnd %08x", hwnd ));
             visible = false;
-            win_map.remove( this );
+            win_map.remove( hwnd );
             if (parent != null) parent.children.remove( this );
-            if (borderless_window == this) borderless_window = null;
             destroy_window_groups();
+            select_borderless_window();
         }
 
         public WineWindowGroup create_window_groups()
@@ -441,7 +441,9 @@ public class WineActivity extends Activity
         public void create_client_view()
         {
             if (client_group == null) create_window_groups();
-            Log.i( LOGTAG, String.format( "creating client view %08x %s", hwnd, client_rect ));
+            Log.i( LOGTAG, String.format(
+                "creating client view hwnd %08x rect=%s selected=%b",
+                hwnd, client_rect, this == borderless_window ));
             client_group.create_view( true ).layout( 0, 0, client_rect.right - client_rect.left,
                                                      client_rect.bottom - client_rect.top );
         }
@@ -530,17 +532,11 @@ public class WineActivity extends Activity
                                          client_rect.right - visible_rect.left,
                                          client_rect.bottom  - visible_rect.top );
 
-            /* Present the first unowned top-level application window as borderless.
-             * Keep Wine's original rectangles for input-coordinate translation.
+            /* Re-evaluate all visible top-level windows. Some games create their
+             * main render window as an owned window, so owner != 0 is not a valid
+             * reason to reject it. Prefer the largest visible top-level client.
              */
-            if (parent == desktop_window && owner == 0 && visible && borderless_window == null)
-            {
-                borderless_window = this;
-                /* Keep the game window's content view opaque; it may host the
-                 * actual Vulkan/SurfaceTexture presentation path.
-                 */
-            }
-            if (this == borderless_window) update_borderless_window_layout();
+            select_borderless_window();
         }
 
         public void set_parent( WineWindow new_parent )
@@ -558,6 +554,7 @@ public class WineActivity extends Activity
             parent = new_parent;
             parent.children.add( this );
             if (visible && window_group != null) add_view_to_parent();
+            select_borderless_window();
         }
 
         public int get_hwnd()
@@ -570,13 +567,22 @@ public class WineActivity extends Activity
             if (is_client)
             {
                 Log.i( LOGTAG, String.format( "set client surface hwnd %08x %s", hwnd, client_surface ));
-                if (client_surface != null) wine_surface_changed( hwnd, client_surface, true );
+                /* Notify native code when the client Surface is detached as well. */
+                wine_surface_changed( hwnd, client_surface, true );
             }
             else
             {
                 Log.i( LOGTAG, String.format( "set window surface hwnd %08x %s", hwnd, window_surface ));
                 if (window_surface != null) wine_surface_changed( hwnd, window_surface, false );
             }
+
+            /*
+             * Surface availability can arrive after the window's last position
+             * or parent notification. Re-run selection so the Vulkan client
+             * surface wins over a stale desktop/window surface as soon as it
+             * becomes available (and fall back when it is detached).
+             */
+            select_borderless_window();
         }
 
         public void set_surface( SurfaceTexture surftex, boolean is_client )
@@ -816,6 +822,92 @@ public class WineActivity extends Activity
         }
     }
 
+    private boolean is_desktop_descendant( WineWindow win )
+    {
+        WineWindow ancestor = win.parent;
+        int depth = 0;
+        while (ancestor != null && depth++ < 32)
+        {
+            if (ancestor == desktop_window) return true;
+            ancestor = ancestor.parent;
+        }
+        return false;
+    }
+
+    private void allow_borderless_overflow( WineWindow win )
+    {
+        WineWindow ancestor = win.parent;
+        int depth = 0;
+        while (ancestor != null && depth++ < 32)
+        {
+            if (ancestor.client_group != null)
+            {
+                ancestor.client_group.setClipChildren( false );
+                ancestor.client_group.setClipToPadding( false );
+            }
+            ancestor = ancestor.parent;
+        }
+        if (top_view != null)
+        {
+            top_view.setClipChildren( false );
+            top_view.setClipToPadding( false );
+        }
+    }
+
+    private void select_borderless_window()
+    {
+        WineWindow best = null;
+        long best_area = 0;
+        boolean best_has_client_surface = false;
+
+        for (WineWindow candidate : win_map.values())
+        {
+            if (candidate == desktop_window || !candidate.visible ||
+                !is_desktop_descendant( candidate )) continue;
+
+            long width = Math.max( 0, candidate.visible_rect.width() );
+            long height = Math.max( 0, candidate.visible_rect.height() );
+            long area = width * height;
+            boolean has_client_surface = candidate.client_surface != null;
+            Log.i( LOGTAG, String.format(
+                "borderless candidate hwnd %08x parent %08x owner %08x rect=%s client=%s area=%d clientSurface=%b windowSurface=%b clientGroup=%b windowGroup=%b",
+                candidate.hwnd,
+                candidate.parent != null ? candidate.parent.hwnd : 0,
+                candidate.owner, candidate.visible_rect, candidate.client_rect, area,
+                has_client_surface, candidate.window_surface != null,
+                candidate.client_group != null, candidate.window_group != null ));
+            if ((has_client_surface && !best_has_client_surface) ||
+                (has_client_surface == best_has_client_surface && area > best_area))
+            {
+                best = candidate;
+                best_area = area;
+                best_has_client_surface = has_client_surface;
+            }
+        }
+
+        if (best == borderless_window) return;
+
+        WineWindow previous = borderless_window;
+        borderless_window = best;
+        Log.i( LOGTAG, String.format(
+            "borderless selected hwnd %08x owner %08x area %d previous %08x clientSurface=%b windowSurface=%b clientGroup=%b windowGroup=%b",
+            best != null ? best.hwnd : 0,
+            best != null ? best.owner : 0,
+            best_area,
+            previous != null ? previous.hwnd : 0,
+            best != null && best.client_surface != null,
+            best != null && best.window_surface != null,
+            best != null && best.client_group != null,
+            best != null && best.window_group != null ));
+
+        if (best != null)
+        {
+            allow_borderless_overflow( best );
+            update_borderless_window_layout();
+            if (best.window_group != null) best.window_group.bringToFront();
+        }
+    }
+
     private void update_borderless_window_layout()
     {
         if (borderless_window == null || top_view == null ||
@@ -845,6 +937,9 @@ public class WineActivity extends Activity
 
     public void create_window( int hwnd, boolean is_desktop, boolean opengl, int parent )
     {
+        Log.i( LOGTAG, String.format(
+            "create_window hwnd %08x desktop=%b opengl=%b parent=%08x existing=%b",
+            hwnd, is_desktop, opengl, parent, get_window( hwnd ) != null ));
         WineWindow win = get_window( hwnd );
         if (win == null)
         {
