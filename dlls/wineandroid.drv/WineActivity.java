@@ -441,7 +441,9 @@ public class WineActivity extends Activity
         public void create_client_view()
         {
             if (client_group == null) create_window_groups();
-            Log.i( LOGTAG, String.format( "creating client view %08x %s", hwnd, client_rect ));
+            Log.i( LOGTAG, String.format(
+                "creating client view hwnd %08x rect=%s selected=%b",
+                hwnd, client_rect, this == borderless_window ));
             client_group.create_view( true ).layout( 0, 0, client_rect.right - client_rect.left,
                                                      client_rect.bottom - client_rect.top );
         }
@@ -823,6 +825,11 @@ public class WineActivity extends Activity
             long width = Math.max( 0, candidate.visible_rect.width() );
             long height = Math.max( 0, candidate.visible_rect.height() );
             long area = width * height;
+            Log.i( LOGTAG, String.format(
+                "borderless candidate hwnd %08x owner %08x rect=%s client=%s area=%d clientSurface=%b windowSurface=%b clientGroup=%b windowGroup=%b",
+                candidate.hwnd, candidate.owner, candidate.visible_rect, candidate.client_rect, area,
+                candidate.client_surface != null, candidate.window_surface != null,
+                candidate.client_group != null, candidate.window_group != null ));
             if (area > best_area)
             {
                 best = candidate;
@@ -835,11 +842,15 @@ public class WineActivity extends Activity
         WineWindow previous = borderless_window;
         borderless_window = best;
         Log.i( LOGTAG, String.format(
-            "borderless candidate hwnd %08x owner %08x area %d previous %08x",
+            "borderless selected hwnd %08x owner %08x area %d previous %08x clientSurface=%b windowSurface=%b clientGroup=%b windowGroup=%b",
             best != null ? best.hwnd : 0,
             best != null ? best.owner : 0,
             best_area,
-            previous != null ? previous.hwnd : 0 ));
+            previous != null ? previous.hwnd : 0,
+            best != null && best.client_surface != null,
+            best != null && best.window_surface != null,
+            best != null && best.client_group != null,
+            best != null && best.window_group != null ));
 
         if (best != null)
         {
@@ -877,6 +888,9 @@ public class WineActivity extends Activity
 
     public void create_window( int hwnd, boolean is_desktop, boolean opengl, int parent )
     {
+        Log.i( LOGTAG, String.format(
+            "create_window hwnd %08x desktop=%b opengl=%b parent=%08x existing=%b",
+            hwnd, is_desktop, opengl, parent, get_window( hwnd ) != null ));
         WineWindow win = get_window( hwnd );
         if (win == null)
         {
