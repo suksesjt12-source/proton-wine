@@ -73,6 +73,7 @@ public class WineActivity extends Activity
 
     protected TopView top_view;
     protected WineWindow desktop_window;
+    protected WineWindow borderless_window;
     protected WineWindow message_window;
     private PointerIcon current_cursor;
 
@@ -394,6 +395,7 @@ public class WineActivity extends Activity
             visible = false;
             win_map.remove( this );
             if (parent != null) parent.children.remove( this );
+            if (borderless_window == this) borderless_window = null;
             destroy_window_groups();
         }
 
@@ -527,6 +529,18 @@ public class WineActivity extends Activity
                                          client_rect.top - visible_rect.top,
                                          client_rect.right - visible_rect.left,
                                          client_rect.bottom  - visible_rect.top );
+
+            /* Present the first unowned top-level application window as borderless.
+             * Keep Wine's original rectangles for input-coordinate translation.
+             */
+            if (parent == desktop_window && owner == 0 && visible && borderless_window == null)
+            {
+                borderless_window = this;
+                /* Keep the game window's content view opaque; it may host the
+                 * actual Vulkan/SurfaceTexture presentation path.
+                 */
+            }
+            if (this == borderless_window) update_borderless_window_layout();
         }
 
         public void set_parent( WineWindow new_parent )
@@ -590,8 +604,16 @@ public class WineActivity extends Activity
 
         public void get_event_pos( MotionEvent event, int[] pos )
         {
-            pos[0] = Math.round( event.getX() + window_group.getLeft() );
-            pos[1] = Math.round( event.getY() + window_group.getTop() );
+            if (this == borderless_window && top_view.getWidth() > 0 && top_view.getHeight() > 0)
+            {
+                pos[0] = visible_rect.left + Math.round( event.getX() * visible_rect.width() / top_view.getWidth() );
+                pos[1] = visible_rect.top + Math.round( event.getY() * visible_rect.height() / top_view.getHeight() );
+            }
+            else
+            {
+                pos[0] = Math.round( event.getX() + window_group.getLeft() );
+                pos[1] = Math.round( event.getY() + window_group.getTop() );
+            }
         }
     }
 
@@ -784,6 +806,7 @@ public class WineActivity extends Activity
         {
             Log.i( LOGTAG, String.format( "desktop size %dx%d", width, height ));
             wine_desktop_changed( width, height );
+            update_borderless_window_layout();
         }
 
         @Override
@@ -791,6 +814,18 @@ public class WineActivity extends Activity
         {
             // nothing to do
         }
+    }
+
+    private void update_borderless_window_layout()
+    {
+        if (borderless_window == null || top_view == null ||
+            top_view.getWidth() <= 0 || top_view.getHeight() <= 0) return;
+
+        WineWindow win = borderless_window;
+        if (win.window_group != null)
+            win.window_group.set_layout( 0, 0, top_view.getWidth(), top_view.getHeight() );
+        if (win.client_group != null)
+            win.client_group.set_layout( 0, 0, top_view.getWidth(), top_view.getHeight() );
     }
 
     protected WineWindow get_window( int hwnd )
@@ -821,6 +856,14 @@ public class WineActivity extends Activity
                 desktop_window = win;
                 top_view.addView( desktop_window.create_whole_view() );
                 desktop_window.client_group.bringToFront();
+
+                /*
+                 * Keep the desktop window and its client group as the parent for
+                 * top-level Wine windows, but make only the desktop's own surface
+                 * transparent. Child game windows remain attached and render above
+                 * it; do not hide the desktop window group itself.
+                 */
+                desktop_window.window_group.get_content_view().setAlpha( 0.0f );
                 desktop_window.window_group.get_content_view().requestFocus();
             }
         }
@@ -904,13 +947,14 @@ public class WineActivity extends Activity
                                   final int client_left, final int client_top,
                                   final int client_right, final int client_bottom,
                                   final int visible_left, final int visible_top,
-                                  final int visible_right, final int visible_bottom )
+                                  final int visible_right, final int visible_bottom, final String title )
     {
         final Rect window_rect = new Rect( window_left, window_top, window_right, window_bottom );
         final Rect client_rect = new Rect( client_left, client_top, client_right, client_bottom );
         final Rect visible_rect = new Rect( visible_left, visible_top, visible_right, visible_bottom );
         postToUiThread( new Runnable() {
-            public void run() { window_pos_changed( hwnd, flags, insert_after, owner, style,
+            public void run() { Log.i( LOGTAG, String.format( "window title hwnd %08x: %s", hwnd, title ));
+                                window_pos_changed( hwnd, flags, insert_after, owner, style,
                                                     window_rect, client_rect, visible_rect ); }} );
     }
 }

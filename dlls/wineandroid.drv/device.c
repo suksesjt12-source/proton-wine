@@ -47,6 +47,7 @@
 #include "windef.h"
 #include "winbase.h"
 #include "winternl.h"
+#include "ntuser.h"
 #include "winioctl.h"
 #include "ddk/wdm.h"
 #include "android.h"
@@ -212,6 +213,8 @@ struct ioctl_android_window_pos_changed
     int                 flags;
     int                 after;
     int                 owner;
+    int                 title_len;
+    WCHAR               title[128];
 };
 
 struct ioctl_android_dequeueBuffer
@@ -728,13 +731,19 @@ static int windowPosChanged_ioctl( JNIEnv* env, void *data, DWORD in_size, DWORD
                 res->hdr.hwnd, DBGSTR_RECT(&res->window_rect), DBGSTR_RECT(&res->client_rect),
                 DBGSTR_RECT(&res->visible_rect), res->style, res->flags, res->after, res->owner );
 
-    if (!(object = load_java_method( env, &method, "windowPosChanged", "(IIIIIIIIIIIIIIIII)V" )))
+    jstring title;
+
+    if (!(object = load_java_method( env, &method, "windowPosChanged", "(IIIIIIIIIIIIIIIIILjava/lang/String;)V" )))
         return -ENOSYS;
 
+    title = (*env)->NewString( env, (const jchar *)res->title, res->title_len );
+    if (!title) return -ENOMEM;
     (*env)->CallVoidMethod( env, object, method, res->hdr.hwnd, res->flags, res->after, res->owner, res->style,
                             res->window_rect.left, res->window_rect.top, res->window_rect.right, res->window_rect.bottom,
                             res->client_rect.left, res->client_rect.top, res->client_rect.right, res->client_rect.bottom,
-                            res->visible_rect.left, res->visible_rect.top, res->visible_rect.right, res->visible_rect.bottom );
+                            res->visible_rect.left, res->visible_rect.top, res->visible_rect.right, res->visible_rect.bottom,
+                            title );
+    (*env)->DeleteLocalRef( env, title );
     return 0;
 }
 
@@ -2045,6 +2054,7 @@ int ioctl_window_pos_changed( HWND hwnd, const struct window_rects *rects,
 {
     struct ioctl_android_window_pos_changed req;
 
+    memset( &req, 0, sizeof(req) );
     req.hdr.hwnd     = HandleToLong( hwnd );
     req.hdr.opengl   = FALSE;
     req.window_rect  = rects->window;
@@ -2054,6 +2064,8 @@ int ioctl_window_pos_changed( HWND hwnd, const struct window_rects *rects,
     req.flags        = flags;
     req.after        = HandleToLong( after );
     req.owner        = HandleToLong( owner );
+    req.title_len    = NtUserInternalGetWindowText( hwnd, req.title, sizeof(req.title) / sizeof(req.title[0]) );
+    if (req.title_len < 0) req.title_len = 0;
     return android_ioctl( IOCTL_WINDOW_POS_CHANGED, &req, sizeof(req), NULL, NULL, NULL );
 }
 
