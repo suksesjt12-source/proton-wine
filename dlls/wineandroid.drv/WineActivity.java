@@ -813,27 +813,66 @@ public class WineActivity extends Activity
         }
     }
 
+    private boolean is_desktop_descendant( WineWindow win )
+    {
+        WineWindow ancestor = win.parent;
+        int depth = 0;
+        while (ancestor != null && depth++ < 32)
+        {
+            if (ancestor == desktop_window) return true;
+            ancestor = ancestor.parent;
+        }
+        return false;
+    }
+
+    private void allow_borderless_overflow( WineWindow win )
+    {
+        WineWindow ancestor = win.parent;
+        int depth = 0;
+        while (ancestor != null && depth++ < 32)
+        {
+            if (ancestor.client_group != null)
+            {
+                ancestor.client_group.setClipChildren( false );
+                ancestor.client_group.setClipToPadding( false );
+            }
+            ancestor = ancestor.parent;
+        }
+        if (top_view != null)
+        {
+            top_view.setClipChildren( false );
+            top_view.setClipToPadding( false );
+        }
+    }
+
     private void select_borderless_window()
     {
         WineWindow best = null;
         long best_area = 0;
+        boolean best_has_client_surface = false;
 
         for (WineWindow candidate : win_map.values())
         {
-            if (candidate.parent != desktop_window || !candidate.visible) continue;
+            if (candidate == desktop_window || !candidate.visible ||
+                !is_desktop_descendant( candidate )) continue;
 
             long width = Math.max( 0, candidate.visible_rect.width() );
             long height = Math.max( 0, candidate.visible_rect.height() );
             long area = width * height;
+            boolean has_client_surface = candidate.client_surface != null;
             Log.i( LOGTAG, String.format(
-                "borderless candidate hwnd %08x owner %08x rect=%s client=%s area=%d clientSurface=%b windowSurface=%b clientGroup=%b windowGroup=%b",
-                candidate.hwnd, candidate.owner, candidate.visible_rect, candidate.client_rect, area,
-                candidate.client_surface != null, candidate.window_surface != null,
+                "borderless candidate hwnd %08x parent %08x owner %08x rect=%s client=%s area=%d clientSurface=%b windowSurface=%b clientGroup=%b windowGroup=%b",
+                candidate.hwnd,
+                candidate.parent != null ? candidate.parent.hwnd : 0,
+                candidate.owner, candidate.visible_rect, candidate.client_rect, area,
+                has_client_surface, candidate.window_surface != null,
                 candidate.client_group != null, candidate.window_group != null ));
-            if (area > best_area)
+            if ((has_client_surface && !best_has_client_surface) ||
+                (has_client_surface == best_has_client_surface && area > best_area))
             {
                 best = candidate;
                 best_area = area;
+                best_has_client_surface = has_client_surface;
             }
         }
 
@@ -854,6 +893,7 @@ public class WineActivity extends Activity
 
         if (best != null)
         {
+            allow_borderless_overflow( best );
             update_borderless_window_layout();
             if (best.window_group != null) best.window_group.bringToFront();
         }
