@@ -390,11 +390,13 @@ public class WineActivity extends Activity
 
         public void destroy()
         {
+            WineWindow borderless_root = get_borderless_root();
             Log.i( LOGTAG, String.format( "destroy hwnd %08x", hwnd ));
             visible = false;
-            win_map.remove( this );
+            win_map.remove( hwnd );
             if (parent != null) parent.children.remove( this );
             destroy_window_groups();
+            if (borderless_root != null) borderless_root.update_borderless_client_view();
         }
 
         public WineWindowGroup create_window_groups()
@@ -537,6 +539,7 @@ public class WineActivity extends Activity
 
         public void set_parent( WineWindow new_parent )
         {
+            WineWindow old_borderless_root = get_borderless_root();
             Log.i( LOGTAG, String.format( "set parent hwnd %08x parent %08x -> %08x",
                                           hwnd, parent.hwnd, new_parent.hwnd ));
             if (window_group != null)
@@ -550,6 +553,8 @@ public class WineActivity extends Activity
             parent = new_parent;
             parent.children.add( this );
             if (visible && window_group != null) add_view_to_parent();
+            if (old_borderless_root != null) old_borderless_root.update_borderless_client_view();
+            update_borderless_client_view();
         }
 
         public int get_hwnd()
@@ -557,21 +562,45 @@ public class WineActivity extends Activity
             return hwnd;
         }
 
+        /*
+         * Return the top-level game window directly hosted by the Wine desktop.
+         * A game may create its render/client Surface on a child HWND while
+         * the visible non-client frame belongs to an ancestor HWND.
+         */
+        private WineWindow get_borderless_root()
+        {
+            WineWindow root = this;
+            while (root.parent != null && root.parent != desktop_window) root = root.parent;
+            return root.parent == desktop_window ? root : null;
+        }
+
+        private boolean has_client_surface_in_subtree( WineWindow root )
+        {
+            for (WineWindow candidate : win_map.values())
+            {
+                if (candidate.client_surface == null) continue;
+                WineWindow ancestor = candidate;
+                while (ancestor != null && ancestor != desktop_window)
+                {
+                    if (ancestor == root) return true;
+                    ancestor = ancestor.parent;
+                }
+            }
+            return false;
+        }
+
         private void update_borderless_client_view()
         {
             /*
-             * The whole-window TextureView is the non-client layer. The
-             * client_group is a separate sibling and owns the game's client
-             * Surface used by the Vulkan presenter. Hide only the non-client
-             * TextureView once this HWND has an active client Surface.
-             *
-             * Do not change HWND selection, layout, parentage, z-order, or
-             * the client Surface itself.
+             * Keep the actual client Surface and Vulkan presenter untouched.
+             * Apply non-client hiding to the visible top-level HWND that owns
+             * the frame, even when a child HWND owns the active client Surface.
              */
-            if (window_group == null) return;
-            View whole_view = window_group.get_content_view();
+            WineWindow root = get_borderless_root();
+            if (root == null || root.window_group == null) return;
+            View whole_view = root.window_group.get_content_view();
             if (whole_view == null) return;
-            whole_view.setAlpha( client_surface != null ? 0.0f : 1.0f );
+            whole_view.setAlpha( root.has_client_surface_in_subtree( root ) ? 0.0f : 1.0f );
         }
 
         private void update_surface( boolean is_client )
