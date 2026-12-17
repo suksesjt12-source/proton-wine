@@ -551,12 +551,30 @@ public class WineActivity extends Activity
             return hwnd;
         }
 
+        private void update_borderless_client_view()
+        {
+            /*
+             * The whole-window TextureView is the non-client layer. The
+             * client_group is a separate sibling and owns the game's client
+             * Surface used by the Vulkan presenter. Hide only the non-client
+             * TextureView once this HWND has an active client Surface.
+             *
+             * Do not change HWND selection, layout, parentage, z-order, or
+             * the client Surface itself.
+             */
+            if (window_group == null) return;
+            View whole_view = window_group.get_content_view();
+            if (whole_view == null) return;
+            whole_view.setAlpha( client_surface != null ? 0.0f : 1.0f );
+        }
+
         private void update_surface( boolean is_client )
         {
             if (is_client)
             {
                 Log.i( LOGTAG, String.format( "set client surface hwnd %08x %s", hwnd, client_surface ));
                 if (client_surface != null) wine_surface_changed( hwnd, client_surface, true );
+                update_borderless_client_view();
             }
             else
             {
