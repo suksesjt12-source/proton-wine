@@ -363,6 +363,7 @@ public class WineActivity extends Activity
         protected int owner;
         protected int style;
         protected boolean visible;
+        protected Rect window_rect;
         protected Rect visible_rect;
         protected Rect client_rect;
         protected WineWindow parent;
@@ -381,7 +382,7 @@ public class WineActivity extends Activity
             owner = 0;
             style = 0;
             visible = false;
-            visible_rect = client_rect = new Rect( 0, 0, 0, 0 );
+            window_rect = visible_rect = client_rect = new Rect( 0, 0, 0, 0 );
             this.parent = parent;
             children = new ArrayList<WineWindow>();
             win_map.put( w, this );
@@ -505,6 +506,7 @@ public class WineActivity extends Activity
                                  Rect window_rect, Rect client_rect, Rect visible_rect )
         {
             boolean was_visible = visible;
+            this.window_rect = window_rect;
             this.visible_rect = visible_rect;
             this.client_rect = client_rect;
             this.style = style;
@@ -513,6 +515,19 @@ public class WineActivity extends Activity
 
             Log.i( LOGTAG, String.format( "pos changed hwnd %08x after %08x owner %08x style %08x win %s client %s visible %s flags %08x",
                                           hwnd, insert_after, owner, style, window_rect, client_rect, visible_rect, flags ));
+            int desktop_w = top_view != null ? top_view.getWidth() : -1;
+            int desktop_h = top_view != null ? top_view.getHeight() : -1;
+            Log.i( LOGTAG, String.format( "geometry hwnd=%08x isDesktop=%s parent=%s topView=%dx%d densityDpi=%d winSize=%dx%d clientSize=%dx%d visibleSize=%dx%d clientInsets=(%d,%d,%d,%d) clientOffsetInVisible=(%d,%d) clientSurface=%s wholeSurface=%s windowView=%s clientView=%s",
+                    hwnd, this == desktop_window, parent == null ? "none" : String.format("%08x", parent.hwnd),
+                    desktop_w, desktop_h, getResources().getDisplayMetrics().densityDpi,
+                    window_rect.width(), window_rect.height(), client_rect.width(), client_rect.height(),
+                    visible_rect.width(), visible_rect.height(),
+                    client_rect.left - window_rect.left, client_rect.top - window_rect.top,
+                    window_rect.right - client_rect.right, window_rect.bottom - client_rect.bottom,
+                    client_rect.left - visible_rect.left, client_rect.top - visible_rect.top,
+                    client_surface != null, window_surface != null,
+                    window_group == null ? "null" : window_group.getWidth() + "x" + window_group.getHeight(),
+                    client_group == null ? "null" : client_group.getWidth() + "x" + client_group.getHeight() ));
 
             if ((flags & SWP_NOZORDER) == 0 && parent != null) set_zorder( get_window( insert_after ));
 
