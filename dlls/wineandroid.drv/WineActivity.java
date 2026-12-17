@@ -567,7 +567,8 @@ public class WineActivity extends Activity
             if (is_client)
             {
                 Log.i( LOGTAG, String.format( "set client surface hwnd %08x %s", hwnd, client_surface ));
-                if (client_surface != null) wine_surface_changed( hwnd, client_surface, true );
+                /* Notify native code when the client Surface is detached as well. */
+                wine_surface_changed( hwnd, client_surface, true );
             }
             else
             {
