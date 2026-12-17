@@ -347,7 +347,6 @@ public class WineActivity extends Activity
                 progress_dialog.incrementProgressBy( 1 ); }});
         }
     }
-
     //
     // Generic Wine window class
     //
@@ -697,7 +696,6 @@ public class WineActivity extends Activity
             setFocusable( !client );
             setFocusableInTouchMode( !client );
         }
-
         public WineWindow get_window()
         {
             return window;
@@ -889,6 +887,20 @@ public class WineActivity extends Activity
 
         WineWindow previous = borderless_window;
         borderless_window = best;
+
+        /*
+         * Hide only the selected game's non-client/window surface. Keep its
+         * HWND, client_group, and client Surface intact: Vulkan presents to
+         * the client Surface, while this whole-window TextureView is only the
+         * outer frame/title-bar layer.
+         */
+        if (previous != null && previous.window_group != null &&
+            previous.window_group.get_content_view() != null)
+            previous.window_group.get_content_view().setAlpha( 1.0f );
+        if (best != null && best.window_group != null &&
+            best.window_group.get_content_view() != null)
+            best.window_group.get_content_view().setAlpha( 0.0f );
+
         Log.i( LOGTAG, String.format(
             "borderless selected hwnd %08x owner %08x area %d previous %08x clientSurface=%b windowSurface=%b clientGroup=%b windowGroup=%b",
             best != null ? best.hwnd : 0,
@@ -1048,8 +1060,3 @@ public class WineActivity extends Activity
         final Rect client_rect = new Rect( client_left, client_top, client_right, client_bottom );
         final Rect visible_rect = new Rect( visible_left, visible_top, visible_right, visible_bottom );
         postToUiThread( new Runnable() {
-            public void run() { Log.i( LOGTAG, String.format( "window title hwnd %08x: %s", hwnd, title ));
-                                window_pos_changed( hwnd, flags, insert_after, owner, style,
-                                                    window_rect, client_rect, visible_rect ); }} );
-    }
-}
