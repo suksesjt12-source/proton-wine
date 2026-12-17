@@ -393,10 +393,10 @@ public class WineActivity extends Activity
         {
             Log.i( LOGTAG, String.format( "destroy hwnd %08x", hwnd ));
             visible = false;
-            win_map.remove( this );
+            win_map.remove( hwnd );
             if (parent != null) parent.children.remove( this );
-            if (borderless_window == this) borderless_window = null;
             destroy_window_groups();
+            select_borderless_window();
         }
 
         public WineWindowGroup create_window_groups()
@@ -530,17 +530,11 @@ public class WineActivity extends Activity
                                          client_rect.right - visible_rect.left,
                                          client_rect.bottom  - visible_rect.top );
 
-            /* Present the first unowned top-level application window as borderless.
-             * Keep Wine's original rectangles for input-coordinate translation.
+            /* Re-evaluate all visible top-level windows. Some games create their
+             * main render window as an owned window, so owner != 0 is not a valid
+             * reason to reject it. Prefer the largest visible top-level client.
              */
-            if (parent == desktop_window && owner == 0 && visible && borderless_window == null)
-            {
-                borderless_window = this;
-                /* Keep the game window's content view opaque; it may host the
-                 * actual Vulkan/SurfaceTexture presentation path.
-                 */
-            }
-            if (this == borderless_window) update_borderless_window_layout();
+            select_borderless_window();
         }
 
         public void set_parent( WineWindow new_parent )
@@ -558,6 +552,7 @@ public class WineActivity extends Activity
             parent = new_parent;
             parent.children.add( this );
             if (visible && window_group != null) add_view_to_parent();
+            select_borderless_window();
         }
 
         public int get_hwnd()
@@ -813,6 +808,43 @@ public class WineActivity extends Activity
         protected void onLayout( boolean changed, int left, int top, int right, int bottom )
         {
             // nothing to do
+        }
+    }
+
+    private void select_borderless_window()
+    {
+        WineWindow best = null;
+        long best_area = 0;
+
+        for (WineWindow candidate : win_map.values())
+        {
+            if (candidate.parent != desktop_window || !candidate.visible) continue;
+
+            long width = Math.max( 0, candidate.visible_rect.width() );
+            long height = Math.max( 0, candidate.visible_rect.height() );
+            long area = width * height;
+            if (area > best_area)
+            {
+                best = candidate;
+                best_area = area;
+            }
+        }
+
+        if (best == borderless_window) return;
+
+        WineWindow previous = borderless_window;
+        borderless_window = best;
+        Log.i( LOGTAG, String.format(
+            "borderless candidate hwnd %08x owner %08x area %d previous %08x",
+            best != null ? best.hwnd : 0,
+            best != null ? best.owner : 0,
+            best_area,
+            previous != null ? previous.hwnd : 0 ));
+
+        if (best != null)
+        {
+            update_borderless_window_layout();
+            if (best.window_group != null) best.window_group.bringToFront();
         }
     }
 
