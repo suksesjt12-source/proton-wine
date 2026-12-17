@@ -574,6 +574,14 @@ public class WineActivity extends Activity
                 Log.i( LOGTAG, String.format( "set window surface hwnd %08x %s", hwnd, window_surface ));
                 if (window_surface != null) wine_surface_changed( hwnd, window_surface, false );
             }
+
+            /*
+             * Surface availability can arrive after the window's last position
+             * or parent notification. Re-run selection so the Vulkan client
+             * surface wins over a stale desktop/window surface as soon as it
+             * becomes available (and fall back when it is detached).
+             */
+            select_borderless_window();
         }
 
         public void set_surface( SurfaceTexture surftex, boolean is_client )
