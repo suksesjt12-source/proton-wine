@@ -433,6 +433,12 @@ public class WineActivity extends Activity
         {
             if (window_group == null) create_window_groups();
             window_group.create_view( false ).layout( 0, 0, visible_rect.right - visible_rect.left, visible_rect.bottom - visible_rect.top );
+            /* The client Surface may become active before the whole-window
+             * TextureView is created. Reapply the non-client visibility state
+             * after creation so the title bar is not left visible due to
+             * callback ordering.
+             */
+            update_borderless_client_view();
             return window_group;
         }
 
