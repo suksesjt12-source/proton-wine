@@ -771,7 +771,25 @@ static void init_frame_rate(void)
     TRACE( "frame rate %s: mode %d, limit %u\n", debugstr_a(env), frame_rate, frame_rate_limit );
 }
 
-/* Whether a swapchain created with this present mode shows every frame. */
+/* Select the Android present policy. Mailbox is the default: frames overtaken
+ * before reaching SurfaceControl are returned to the application instead of
+ * building a FIFO queue. Set WINE_ANDROID_PRESENT_MODE=fifo to preserve every
+ * FIFO frame for applications that need strict queue semantics. */
+static VkPresentModeKHR select_present_mode( VkPresentModeKHR requested )
+{
+    const char *policy = getenv( "WINE_ANDROID_PRESENT_MODE" );
+
+    if (policy && !strcmp( policy, "fifo" ))
+        return requested == VK_PRESENT_MODE_MAILBOX_KHR ? VK_PRESENT_MODE_FIFO_KHR : requested;
+
+    if ((!policy || !*policy || !strcmp( policy, "mailbox" )) &&
+        requested == VK_PRESENT_MODE_FIFO_KHR)
+        return VK_PRESENT_MODE_MAILBOX_KHR;
+
+    return requested;
+}
+
+/* FIFO queues every frame; Mailbox keeps only the newest frame waiting for display. */
 static BOOL shows_every_frame( VkPresentModeKHR mode )
 {
     pthread_once( &frame_rate_once, init_frame_rate );
@@ -779,7 +797,8 @@ static BOOL shows_every_frame( VkPresentModeKHR mode )
     {
     case FRAME_RATE_SCREEN:
     case FRAME_RATE_LIMITED:
-        return TRUE;
+    case FRAME_RATE_APPLICATION:
+        return mode == VK_PRESENT_MODE_FIFO_KHR || mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR;
     case FRAME_RATE_UNLIMITED:
         return FALSE;
     default:
@@ -2309,9 +2328,10 @@ static VkResult android_vkCreateSwapchainKHR( VkDevice handle, const VkSwapchain
     VkResult res = VK_SUCCESS;
     uint32_t i;
     BOOL fifo, immediate;
+    VkPresentModeKHR present_mode = select_present_mode( info->presentMode );
 
-    TRACE( "device %p, surface %p, %ux%u, format %d, min images %u, mode %d, usage %#x, flags %#x, old %p\n", handle, surface,
-           info->imageExtent.width, info->imageExtent.height, info->imageFormat, info->minImageCount, info->presentMode,
+    TRACE( "device %p, surface %p, %ux%u, format %d, min images %u, mode %d -> %d, usage %#x, flags %#x, old %p\n", handle, surface,
+           info->imageExtent.width, info->imageExtent.height, info->imageFormat, info->minImageCount, info->presentMode, present_mode,
            info->imageUsage, info->flags, old );
 
     if (!device || !device->has_swapchain)
@@ -2336,8 +2356,8 @@ static VkResult android_vkCreateSwapchainKHR( VkDevice handle, const VkSwapchain
      * compositor (on screen and in flight), up to two recently retired with unsignaled display
      * fences across a two-VSync DPU pipeline, one waiting in the host, and one for the application
      * to draw without stalling on a display fence. */
-    fifo = shows_every_frame( info->presentMode );
-    immediate = !fifo && is_immediate_present( info->presentMode );
+    fifo = shows_every_frame( present_mode );
+    immediate = !fifo && is_immediate_present( present_mode );
     swapchain->count = min( max( info->minImageCount, fifo ? 3 : 6 ), PRESENT_MAX_IMAGES );
     for (i = 0; i < swapchain->count && !res; i++) res = create_image( swapchain, &swapchain->images[i], info );
     if (res) goto failed;
