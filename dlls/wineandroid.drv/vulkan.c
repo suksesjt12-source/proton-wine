@@ -2308,11 +2308,27 @@ static VkResult android_vkCreateSwapchainKHR( VkDevice handle, const VkSwapchain
     struct present_message msg = {.type = PRESENT_CREATE};
     VkResult res = VK_SUCCESS;
     uint32_t i;
+    VkPresentModeKHR present_mode = info->presentMode;
+    const char *present_mode_override = getenv( "WINE_ANDROID_PRESENT_MODE" );
     BOOL fifo, immediate;
 
-    TRACE( "device %p, surface %p, %ux%u, format %d, min images %u, mode %d, usage %#x, flags %#x, old %p\n", handle, surface,
-           info->imageExtent.width, info->imageExtent.height, info->imageFormat, info->minImageCount, info->presentMode,
-           info->imageUsage, info->flags, old );
+    /* Launcher-controlled FIFO/Mailbox selection. Keep the application's mode
+     * by default; only accept modes this driver advertises. This is separate
+     * from WINE_ANDROID_FRAME_RATE, which controls pacing rather than the
+     * swapchain's queueing policy. */
+    if (present_mode_override)
+    {
+        if (!strcmp( present_mode_override, "fifo" ))
+            present_mode = VK_PRESENT_MODE_FIFO_KHR;
+        else if (!strcmp( present_mode_override, "mailbox" ))
+            present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
+        else
+            WARN( "ignoring invalid WINE_ANDROID_PRESENT_MODE=%s\\n", debugstr_a(present_mode_override) );
+    }
+
+    TRACE( "device %p, surface %p, %ux%u, format %d, min images %u, mode %d (requested %d), usage %#x, flags %#x, old %p\\n", handle, surface,
+           info->imageExtent.width, info->imageExtent.height, info->imageFormat, info->minImageCount, present_mode,
+           info->presentMode, info->imageUsage, info->flags, old );
 
     if (!device || !device->has_swapchain)
     {
@@ -2336,8 +2352,8 @@ static VkResult android_vkCreateSwapchainKHR( VkDevice handle, const VkSwapchain
      * compositor (on screen and in flight), up to two recently retired with unsignaled display
      * fences across a two-VSync DPU pipeline, one waiting in the host, and one for the application
      * to draw without stalling on a display fence. */
-    fifo = shows_every_frame( info->presentMode );
-    immediate = !fifo && is_immediate_present( info->presentMode );
+    fifo = shows_every_frame( present_mode );
+    immediate = !fifo && is_immediate_present( present_mode );
     swapchain->count = min( max( info->minImageCount, fifo ? 3 : 6 ), PRESENT_MAX_IMAGES );
     for (i = 0; i < swapchain->count && !res; i++) res = create_image( swapchain, &swapchain->images[i], info );
     if (res) goto failed;
