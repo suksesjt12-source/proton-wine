@@ -771,18 +771,18 @@ static void init_frame_rate(void)
     TRACE( "frame rate %s: mode %d, limit %u\n", debugstr_a(env), frame_rate, frame_rate_limit );
 }
 
-/* Select the Android present policy. Mailbox is the default: frames overtaken
- * before reaching SurfaceControl are returned to the application instead of
- * building a FIFO queue. Set WINE_ANDROID_PRESENT_MODE=fifo to preserve every
- * FIFO frame for applications that need strict queue semantics. */
+/* Mailbox is opt-in and requires a numeric frame-rate limit. With "screen" or
+ * "game", keep FIFO pacing so the application cannot render without a bound.
+ * Set WINE_ANDROID_PRESENT_MODE=fifo to force FIFO when the app asks for Mailbox. */
 static VkPresentModeKHR select_present_mode( VkPresentModeKHR requested )
 {
     const char *policy = getenv( "WINE_ANDROID_PRESENT_MODE" );
 
+    pthread_once( &frame_rate_once, init_frame_rate );
     if (policy && !strcmp( policy, "fifo" ))
         return requested == VK_PRESENT_MODE_MAILBOX_KHR ? VK_PRESENT_MODE_FIFO_KHR : requested;
 
-    if ((!policy || !*policy || !strcmp( policy, "mailbox" )) &&
+    if (policy && !strcmp( policy, "mailbox" ) && frame_rate == FRAME_RATE_LIMITED &&
         requested == VK_PRESENT_MODE_FIFO_KHR)
         return VK_PRESENT_MODE_MAILBOX_KHR;
 
@@ -796,6 +796,7 @@ static BOOL shows_every_frame( VkPresentModeKHR mode )
     switch (frame_rate)
     {
     case FRAME_RATE_SCREEN:
+        return TRUE; /* retain display-synchronized pacing */
     case FRAME_RATE_LIMITED:
     case FRAME_RATE_APPLICATION:
         return mode == VK_PRESENT_MODE_FIFO_KHR || mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR;
