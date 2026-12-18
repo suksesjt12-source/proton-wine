@@ -1332,7 +1332,7 @@ static void fg_probe_log_capabilities( VkPhysicalDevice physical_device )
         external_memory = has_extension( extensions, extension_count, "VK_KHR_external_memory" );
         semaphore_fd = has_extension( extensions, extension_count, "VK_KHR_external_semaphore_fd" );
         fence_fd = has_extension( extensions, extension_count, "VK_KHR_external_fence_fd" );
-        TRACE( "FG probe: AHB external memory=%u external memory=%u semaphore fd=%u fence fd=%u\\n",
+        TRACE( "FG probe: AHB external memory=%u external memory=%u semaphore fd=%u fence fd=%u\n",
                ahb_memory, external_memory, semaphore_fd, fence_fd );
         p__android_log_print( ANDROID_LOG_INFO, "wine",
                               "FG probe: AHB external memory=%u external memory=%u semaphore fd=%u fence fd=%u",
