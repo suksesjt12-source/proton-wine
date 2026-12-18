@@ -107,6 +107,7 @@ static PFN_vkCreateDevice host_vkCreateDevice;
 static PFN_vkGetPhysicalDeviceProperties host_vkGetPhysicalDeviceProperties;
 static PFN_vkGetPhysicalDeviceQueueFamilyProperties host_vkGetPhysicalDeviceQueueFamilyProperties;
 static PFN_vkGetPhysicalDeviceFormatProperties host_vkGetPhysicalDeviceFormatProperties;
+static PFN_vkGetPhysicalDeviceImageFormatProperties2 host_vkGetPhysicalDeviceImageFormatProperties2;
 static PFN_vkGetPhysicalDeviceFeatures2 host_vkGetPhysicalDeviceFeatures2;
 static PFN_vkGetPhysicalDeviceFeatures2KHR host_vkGetPhysicalDeviceFeatures2KHR;
 static PFN_vkEnumeratePhysicalDevices host_vkEnumeratePhysicalDevices;
@@ -1299,6 +1300,8 @@ static VkResult android_vkCreateInstance( const VkInstanceCreateInfo *create_inf
         host_vkGetPhysicalDeviceQueueFamilyProperties = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetPhysicalDeviceQueueFamilyProperties" );
     if (!res && !host_vkGetPhysicalDeviceFormatProperties)
         host_vkGetPhysicalDeviceFormatProperties = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetPhysicalDeviceFormatProperties" );
+    if (!res && !host_vkGetPhysicalDeviceImageFormatProperties2)
+        host_vkGetPhysicalDeviceImageFormatProperties2 = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetPhysicalDeviceImageFormatProperties2" );
     if (!res)
     {
         struct render_info render = render_from_application( create_info->pApplicationInfo );
@@ -1325,6 +1328,8 @@ static void fg_probe_log_capabilities( VkPhysicalDevice physical_device )
     VkQueueFamilyProperties *queues = NULL;
     uint32_t count = 0, i, graphics = 0, compute = 0, graphics_compute = 0;
     BOOL rgba8_sampled = FALSE, rgba8_storage = FALSE;
+    BOOL ahb_rgba8_importable = FALSE, ahb_rgba8_exportable = FALSE;
+    VkExternalMemoryFeatureFlags ahb_memory_features = 0;
 
     if (!get_host_device_extensions( physical_device, &extensions, &extension_count ))
     {
@@ -1379,11 +1384,59 @@ static void fg_probe_log_capabilities( VkPhysicalDevice physical_device )
         host_vkGetPhysicalDeviceFormatProperties( physical_device, VK_FORMAT_R8G8B8A8_UNORM, &format );
         rgba8_sampled = !!(format.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
         rgba8_storage = !!(format.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT);
-        TRACE( "FG probe: RGBA8 optimal sampled=%u storage=%u\n", rgba8_sampled, rgba8_storage );
+        TRACE( "FG probe: RGBA8 optimal sampled=%u storage=%u\\n", rgba8_sampled, rgba8_storage );
         p__android_log_print( ANDROID_LOG_INFO, "wine",
                               "FG probe: RGBA8 optimal sampled=%u storage=%u queues(gfx=%u compute=%u shared=%u)",
                               rgba8_sampled, rgba8_storage, graphics, compute, graphics_compute );
     }
+
+    /* Extension presence alone does not prove that the driver can import an AHardwareBuffer
+     * with the image usage required by an FG output. Ask the ICD about this exact format/usage. */
+    if (ahb_memory && host_vkGetPhysicalDeviceImageFormatProperties2)
+    {
+        VkPhysicalDeviceExternalImageFormatInfo external_info =
+        {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO,
+            .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID,
+        };
+        VkPhysicalDeviceImageFormatInfo2 image_info =
+        {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+            .pNext = &external_info,
+            .format = VK_FORMAT_R8G8B8A8_UNORM,
+            .type = VK_IMAGE_TYPE_2D,
+            .tiling = VK_IMAGE_TILING_OPTIMAL,
+            .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT,
+            .flags = 0,
+        };
+        VkExternalImageFormatProperties external_props =
+        {
+            .sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES,
+        };
+        VkImageFormatProperties2 image_props =
+        {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,
+            .pNext = &external_props,
+        };
+        VkResult query_res = host_vkGetPhysicalDeviceImageFormatProperties2( physical_device, &image_info, &image_props );
+
+        if (!query_res)
+        {
+            ahb_memory_features = external_props.externalMemoryProperties.externalMemoryFeatures;
+            ahb_rgba8_importable = !!(ahb_memory_features & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT);
+            ahb_rgba8_exportable = !!(ahb_memory_features & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT);
+        }
+        TRACE( "FG probe: AHB RGBA8 sampled+storage query=%d importable=%u exportable=%u compatible=%#x\\n",
+               query_res, ahb_rgba8_importable, ahb_rgba8_exportable,
+               external_props.externalMemoryProperties.compatibleHandleTypes );
+        p__android_log_print( ANDROID_LOG_INFO, "wine",
+                              "FG probe: AHB RGBA8 sampled+storage query=%d importable=%u exportable=%u compatible=%#x",
+                              query_res, ahb_rgba8_importable, ahb_rgba8_exportable,
+                              external_props.externalMemoryProperties.compatibleHandleTypes );
+    }
+    else
+        TRACE( "FG probe: AHB RGBA8 sampled+storage query unavailable (AHB extension=%u proc=%u)\\n",
+               ahb_memory, !!host_vkGetPhysicalDeviceImageFormatProperties2 );
 }
 
 /* Devices */
