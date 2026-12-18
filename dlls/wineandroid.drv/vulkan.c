@@ -1384,7 +1384,7 @@ static void fg_probe_log_capabilities( VkPhysicalDevice physical_device )
         host_vkGetPhysicalDeviceFormatProperties( physical_device, VK_FORMAT_R8G8B8A8_UNORM, &format );
         rgba8_sampled = !!(format.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
         rgba8_storage = !!(format.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT);
-        TRACE( "FG probe: RGBA8 optimal sampled=%u storage=%u\\n", rgba8_sampled, rgba8_storage );
+        TRACE( "FG probe: RGBA8 optimal sampled=%u storage=%u\n", rgba8_sampled, rgba8_storage );
         p__android_log_print( ANDROID_LOG_INFO, "wine",
                               "FG probe: RGBA8 optimal sampled=%u storage=%u queues(gfx=%u compute=%u shared=%u)",
                               rgba8_sampled, rgba8_storage, graphics, compute, graphics_compute );
@@ -1426,7 +1426,7 @@ static void fg_probe_log_capabilities( VkPhysicalDevice physical_device )
             ahb_rgba8_importable = !!(ahb_memory_features & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT);
             ahb_rgba8_exportable = !!(ahb_memory_features & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT);
         }
-        TRACE( "FG probe: AHB RGBA8 sampled+storage query=%d importable=%u exportable=%u compatible=%#x\\n",
+        TRACE( "FG probe: AHB RGBA8 sampled+storage query=%d importable=%u exportable=%u compatible=%#x\n",
                query_res, ahb_rgba8_importable, ahb_rgba8_exportable,
                external_props.externalMemoryProperties.compatibleHandleTypes );
         p__android_log_print( ANDROID_LOG_INFO, "wine",
@@ -1435,7 +1435,7 @@ static void fg_probe_log_capabilities( VkPhysicalDevice physical_device )
                               external_props.externalMemoryProperties.compatibleHandleTypes );
     }
     else
-        TRACE( "FG probe: AHB RGBA8 sampled+storage query unavailable (AHB extension=%u proc=%u)\\n",
+        TRACE( "FG probe: AHB RGBA8 sampled+storage query unavailable (AHB extension=%u proc=%u)\n",
                ahb_memory, !!host_vkGetPhysicalDeviceImageFormatProperties2 );
 }
 
