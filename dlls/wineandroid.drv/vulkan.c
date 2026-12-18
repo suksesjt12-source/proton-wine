@@ -105,6 +105,8 @@ static PFN_vkCreateInstance host_vkCreateInstance;
 static PFN_vkEnumerateDeviceExtensionProperties host_vkEnumerateDeviceExtensionProperties;
 static PFN_vkCreateDevice host_vkCreateDevice;
 static PFN_vkGetPhysicalDeviceProperties host_vkGetPhysicalDeviceProperties;
+static PFN_vkGetPhysicalDeviceQueueFamilyProperties host_vkGetPhysicalDeviceQueueFamilyProperties;
+static PFN_vkGetPhysicalDeviceFormatProperties host_vkGetPhysicalDeviceFormatProperties;
 static PFN_vkGetPhysicalDeviceFeatures2 host_vkGetPhysicalDeviceFeatures2;
 static PFN_vkGetPhysicalDeviceFeatures2KHR host_vkGetPhysicalDeviceFeatures2KHR;
 static PFN_vkEnumeratePhysicalDevices host_vkEnumeratePhysicalDevices;
@@ -1293,6 +1295,10 @@ static VkResult android_vkCreateInstance( const VkInstanceCreateInfo *create_inf
         hal_vkGetDeviceProcAddr = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetDeviceProcAddr" );
     if (!res && !host_vkGetPhysicalDeviceProperties)
         host_vkGetPhysicalDeviceProperties = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetPhysicalDeviceProperties" );
+    if (!res && !host_vkGetPhysicalDeviceQueueFamilyProperties)
+        host_vkGetPhysicalDeviceQueueFamilyProperties = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetPhysicalDeviceQueueFamilyProperties" );
+    if (!res && !host_vkGetPhysicalDeviceFormatProperties)
+        host_vkGetPhysicalDeviceFormatProperties = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetPhysicalDeviceFormatProperties" );
     if (!res)
     {
         struct render_info render = render_from_application( create_info->pApplicationInfo );
@@ -1306,6 +1312,62 @@ static VkResult android_vkCreateInstance( const VkInstanceCreateInfo *create_inf
     return res;
 }
 
+
+/* Frame-generation feasibility probe. This is telemetry only: it does not allocate images,
+ * create pipelines, submit compute work, or change presentation. */
+static void fg_probe_log_capabilities( VkPhysicalDevice physical_device )
+{
+    VkPhysicalDeviceProperties props;
+    VkFormatProperties format;
+    VkQueueFamilyProperties *queues = NULL;
+    uint32_t count = 0, i, graphics = 0, compute = 0, graphics_compute = 0;
+    BOOL rgba8_sampled = FALSE, rgba8_storage = FALSE;
+
+    if (host_vkGetPhysicalDeviceProperties)
+    {
+        host_vkGetPhysicalDeviceProperties( physical_device, &props );
+        TRACE( "FG probe: GPU=%s vendor=%04x device=%04x api=%u.%u.%u\n",
+               debugstr_a(props.deviceName), props.vendorID, props.deviceID,
+               VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
+               VK_VERSION_PATCH(props.apiVersion) );
+        p__android_log_print( ANDROID_LOG_INFO, "wine",
+                              "FG probe: GPU=%s vendor=%04x device=%04x api=%u.%u.%u",
+                              props.deviceName, props.vendorID, props.deviceID,
+                              VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
+                              VK_VERSION_PATCH(props.apiVersion) );
+    }
+
+    if (host_vkGetPhysicalDeviceQueueFamilyProperties)
+    {
+        host_vkGetPhysicalDeviceQueueFamilyProperties( physical_device, &count, NULL );
+        if (count && (queues = calloc( count, sizeof(*queues) )))
+        {
+            host_vkGetPhysicalDeviceQueueFamilyProperties( physical_device, &count, queues );
+            for (i = 0; i < count; i++)
+            {
+                if (!queues[i].queueCount) continue;
+                if (queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) graphics++;
+                if (queues[i].queueFlags & VK_QUEUE_COMPUTE_BIT) compute++;
+                if ((queues[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) ==
+                    (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) graphics_compute++;
+            }
+            TRACE( "FG probe: queue families=%u graphics=%u compute=%u graphics+compute=%u\n",
+                   count, graphics, compute, graphics_compute );
+            free( queues );
+        }
+    }
+
+    if (host_vkGetPhysicalDeviceFormatProperties)
+    {
+        host_vkGetPhysicalDeviceFormatProperties( physical_device, VK_FORMAT_R8G8B8A8_UNORM, &format );
+        rgba8_sampled = !!(format.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
+        rgba8_storage = !!(format.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT);
+        TRACE( "FG probe: RGBA8 optimal sampled=%u storage=%u\n", rgba8_sampled, rgba8_storage );
+        p__android_log_print( ANDROID_LOG_INFO, "wine",
+                              "FG probe: RGBA8 optimal sampled=%u storage=%u queues(gfx=%u compute=%u shared=%u)",
+                              rgba8_sampled, rgba8_storage, graphics, compute, graphics_compute );
+    }
+}
 
 /* Devices */
 
@@ -1396,6 +1458,7 @@ static VkResult android_vkCreateDevice( VkPhysicalDevice physical_device, const 
     free( host );
     if (res) return res;
 
+    fg_probe_log_capabilities( physical_device );
     if (!(device = calloc( 1, sizeof(*device) ))) return VK_SUCCESS;
     device->handle = *ret;
     device->render = render_lookup( render_physical_devices, &render_physical_device_next, physical_device );
