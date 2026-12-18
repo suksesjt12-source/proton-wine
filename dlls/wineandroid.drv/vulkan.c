@@ -778,7 +778,12 @@ static BOOL shows_every_frame( VkPresentModeKHR mode )
     switch (frame_rate)
     {
     case FRAME_RATE_SCREEN:
+        /* Follow the display without overriding the application's queueing policy.
+         * In particular, MAILBOX must keep newest-frame semantics instead of enabling
+         * the present.c FIFO back-pressure path. */
+        return mode == VK_PRESENT_MODE_FIFO_KHR || mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR;
     case FRAME_RATE_LIMITED:
+        /* A numeric cap spaces every submitted frame; keep FIFO pacing for those frames. */
         return TRUE;
     case FRAME_RATE_UNLIMITED:
         return FALSE;
