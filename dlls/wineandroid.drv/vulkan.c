@@ -1317,11 +1317,28 @@ static VkResult android_vkCreateInstance( const VkInstanceCreateInfo *create_inf
  * create pipelines, submit compute work, or change presentation. */
 static void fg_probe_log_capabilities( VkPhysicalDevice physical_device )
 {
+    VkExtensionProperties *extensions = NULL;
+    uint32_t extension_count = 0;
+    BOOL ahb_memory = FALSE, external_memory = FALSE, semaphore_fd = FALSE, fence_fd = FALSE;
     VkPhysicalDeviceProperties props;
     VkFormatProperties format;
     VkQueueFamilyProperties *queues = NULL;
     uint32_t count = 0, i, graphics = 0, compute = 0, graphics_compute = 0;
     BOOL rgba8_sampled = FALSE, rgba8_storage = FALSE;
+
+    if (!get_host_device_extensions( physical_device, &extensions, &extension_count ))
+    {
+        ahb_memory = has_extension( extensions, extension_count, "VK_ANDROID_external_memory_android_hardware_buffer" );
+        external_memory = has_extension( extensions, extension_count, "VK_KHR_external_memory" );
+        semaphore_fd = has_extension( extensions, extension_count, "VK_KHR_external_semaphore_fd" );
+        fence_fd = has_extension( extensions, extension_count, "VK_KHR_external_fence_fd" );
+        TRACE( "FG probe: AHB external memory=%u external memory=%u semaphore fd=%u fence fd=%u\\n",
+               ahb_memory, external_memory, semaphore_fd, fence_fd );
+        p__android_log_print( ANDROID_LOG_INFO, "wine",
+                              "FG probe: AHB external memory=%u external memory=%u semaphore fd=%u fence fd=%u",
+                              ahb_memory, external_memory, semaphore_fd, fence_fd );
+        free( extensions );
+    }
 
     if (host_vkGetPhysicalDeviceProperties)
     {
