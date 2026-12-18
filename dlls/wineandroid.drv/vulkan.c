@@ -2323,10 +2323,10 @@ static VkResult android_vkCreateSwapchainKHR( VkDevice handle, const VkSwapchain
         else if (!strcmp( present_mode_override, "mailbox" ))
             present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
         else
-            WARN( "ignoring invalid WINE_ANDROID_PRESENT_MODE=%s\\n", debugstr_a(present_mode_override) );
+            WARN( "ignoring invalid WINE_ANDROID_PRESENT_MODE=%s\n", debugstr_a(present_mode_override) );
     }
 
-    TRACE( "device %p, surface %p, %ux%u, format %d, min images %u, mode %d (requested %d), usage %#x, flags %#x, old %p\\n", handle, surface,
+    TRACE( "device %p, surface %p, %ux%u, format %d, min images %u, mode %d (requested %d), usage %#x, flags %#x, old %p\n", handle, surface,
            info->imageExtent.width, info->imageExtent.height, info->imageFormat, info->minImageCount, present_mode,
            info->presentMode, info->imageUsage, info->flags, old );
 
