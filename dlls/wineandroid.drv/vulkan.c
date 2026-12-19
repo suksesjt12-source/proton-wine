@@ -76,6 +76,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(vulkan);
 /* Wine's vulkan.h is generated without the Android platform. */
 #define VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_USAGE_ANDROID ((VkStructureType)1000129000)
 #define VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID ((VkStructureType)1000129001)
+#define VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_FORMAT_PROPERTIES_ANDROID ((VkStructureType)1000129002)
 #define VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID ((VkStructureType)1000129003)
 #define VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID 0x00000400
 
@@ -93,6 +94,20 @@ typedef struct VkAndroidHardwareBufferUsageANDROID
     void *pNext;
     uint64_t androidHardwareBufferUsage;
 } VkAndroidHardwareBufferUsageANDROID;
+
+typedef struct VkAndroidHardwareBufferFormatPropertiesANDROID
+{
+    VkStructureType sType;
+    void *pNext;
+    VkFormat format;
+    uint64_t externalFormat;
+    VkFormatFeatureFlags formatFeatures;
+    VkComponentMapping samplerYcbcrConversionComponents;
+    VkSamplerYcbcrModelConversion suggestedYcbcrModel;
+    VkSamplerYcbcrRange suggestedYcbcrRange;
+    VkChromaLocation suggestedXChromaOffset;
+    VkChromaLocation suggestedYChromaOffset;
+} VkAndroidHardwareBufferFormatPropertiesANDROID;
 
 typedef struct VkImportAndroidHardwareBufferInfoANDROID
 {
@@ -1524,6 +1539,15 @@ static void fg_probe_test_ahb_import( struct device *device )
     if ((res = device->p_vkCreateImage( device->handle, &image_info, NULL, &image ))) goto done;
     if ((res = device->p_vkGetAndroidHardwareBufferPropertiesANDROID( device->handle, buffer, &buffer_props )))
         goto done;
+    if (actual_format.format != VK_FORMAT_R8G8B8A8_UNORM ||
+        !(actual_format.formatFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) ||
+        !(actual_format.formatFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT))
+    {
+        WARN( "FG AHB storage self-test: imported AHB format/features mismatch (format=%u features=%#x)\\n",
+              actual_format.format, actual_format.formatFeatures );
+        res = VK_ERROR_FORMAT_NOT_SUPPORTED;
+        goto done;
+    }
     for (i = 0; i < 32; i++) if (buffer_props.memoryTypeBits & (1u << i)) break;
     if (i == 32)
     {
@@ -1612,9 +1636,14 @@ static void fg_probe_test_ahb_storage_import( VkPhysicalDevice physical_device, 
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
+    VkAndroidHardwareBufferFormatPropertiesANDROID actual_format =
+    {
+        .sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_FORMAT_PROPERTIES_ANDROID,
+    };
     VkAndroidHardwareBufferPropertiesANDROID buffer_props =
     {
         .sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID,
+        .pNext = &actual_format,
     };
     VkMemoryDedicatedAllocateInfo dedicated_info =
     {
