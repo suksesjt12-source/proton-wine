@@ -1439,6 +1439,109 @@ static void fg_probe_log_capabilities( VkPhysicalDevice physical_device )
                ahb_memory, !!host_vkGetPhysicalDeviceImageFormatProperties2 );
 }
 
+/* Opt-in AHardwareBuffer allocation/import smoke test. Disabled unless explicitly requested,
+ * so normal game startup and presentation are unchanged. This validates the presenter's existing
+ * framebuffer+sampled AHB path; it does not yet validate storage-image usage for FG output. */
+static void fg_probe_test_ahb_import( struct device *device )
+{
+    const char *env = getenv( "WINE_ANDROID_FG_AHB_SELFTEST" );
+    AHardwareBuffer_Desc desc =
+    {
+        .width = 64,
+        .height = 64,
+        .layers = 1,
+        .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+        .usage = SWAPCHAIN_BUFFER_USAGE,
+    };
+    VkExternalMemoryImageCreateInfo external_info =
+    {
+        .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
+        .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID,
+    };
+    VkImageCreateInfo image_info =
+    {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .pNext = &external_info,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent = {64, 64, 1},
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    VkAndroidHardwareBufferPropertiesANDROID buffer_props =
+    {
+        .sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID,
+    };
+    VkMemoryDedicatedAllocateInfo dedicated_info =
+    {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+    };
+    VkImportAndroidHardwareBufferInfoANDROID import_info =
+    {
+        .sType = VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID,
+        .pNext = &dedicated_info,
+    };
+    VkMemoryAllocateInfo alloc_info =
+    {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .pNext = &import_info,
+    };
+    AHardwareBuffer *buffer = NULL;
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkResult res = VK_SUCCESS;
+    uint32_t i;
+
+    if (!env || strcmp( env, "1" )) return;
+    if (!device->has_swapchain || !device->p_vkCreateImage || !device->p_vkDestroyImage ||
+        !device->p_vkGetAndroidHardwareBufferPropertiesANDROID || !device->p_vkBindImageMemory ||
+        !device->p_vkAllocateMemory || !device->p_vkFreeMemory)
+    {
+        WARN( "FG AHB self-test skipped: swapchain/import functions unavailable\n" );
+        return;
+    }
+
+    if (pAHardwareBuffer_allocate( &desc, &buffer ))
+    {
+        WARN( "FG AHB self-test: AHardwareBuffer_allocate failed\n" );
+        goto done;
+    }
+    if ((res = device->p_vkCreateImage( device->handle, &image_info, NULL, &image ))) goto done;
+    if ((res = device->p_vkGetAndroidHardwareBufferPropertiesANDROID( device->handle, buffer, &buffer_props )))
+        goto done;
+    for (i = 0; i < 32; i++) if (buffer_props.memoryTypeBits & (1u << i)) break;
+    if (i == 32)
+    {
+        res = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        goto done;
+    }
+
+    dedicated_info.image = image;
+    import_info.buffer = buffer;
+    alloc_info.allocationSize = buffer_props.allocationSize;
+    alloc_info.memoryTypeIndex = i;
+    if ((res = device->p_vkAllocateMemory( device->handle, &alloc_info, NULL, &memory ))) goto done;
+    if ((res = device->p_vkBindImageMemory( device->handle, image, memory, 0 ))) goto done;
+
+done:
+    if (image) device->p_vkDestroyImage( device->handle, image, NULL );
+    if (memory) device->p_vkFreeMemory( device->handle, memory, NULL );
+    if (buffer) pAHardwareBuffer_release( buffer );
+    if (res)
+        WARN( "FG AHB self-test: import/bind failed, VkResult %d\n", res );
+    else
+    {
+        TRACE( "FG AHB self-test: allocation, Vulkan import and image bind succeeded (64x64 RGBA8)\n" );
+        p__android_log_print( ANDROID_LOG_INFO, "wine",
+                              "FG AHB self-test: allocation, Vulkan import and image bind succeeded (64x64 RGBA8)" );
+    }
+}
+
 /* Devices */
 
 static VkResult android_vkCreateDevice( VkPhysicalDevice physical_device, const VkDeviceCreateInfo *create_info,
@@ -1576,6 +1679,7 @@ static VkResult android_vkCreateDevice( VkPhysicalDevice physical_device, const 
     pthread_mutex_unlock( &devices_lock );
     TRACE( "device %p (swapchain=%u present_wait=%u present_wait2=%u)\n",
            device->handle, device->has_swapchain, device->has_present_wait, device->has_present_wait2 );
+    fg_probe_test_ahb_import( device );
     return VK_SUCCESS;
 }
 
