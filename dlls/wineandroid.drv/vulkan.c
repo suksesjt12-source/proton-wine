@@ -1509,6 +1509,7 @@ static void fg_probe_test_ahb_import( struct device *device )
 
     if (pAHardwareBuffer_allocate( &desc, &buffer ))
     {
+        res = VK_ERROR_OUT_OF_DEVICE_MEMORY;
         WARN( "FG AHB self-test: AHardwareBuffer_allocate failed\n" );
         goto done;
     }
