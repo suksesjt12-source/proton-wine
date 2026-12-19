@@ -1451,7 +1451,8 @@ static void fg_probe_test_ahb_import( struct device *device )
         .height = 64,
         .layers = 1,
         .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
-        .usage = SWAPCHAIN_BUFFER_USAGE,
+        .usage = AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
+                 AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY,
     };
     VkExternalMemoryImageCreateInfo external_info =
     {
