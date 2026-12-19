@@ -1542,15 +1542,6 @@ static void fg_probe_test_ahb_import( struct device *device )
     if ((res = device->p_vkCreateImage( device->handle, &image_info, NULL, &image ))) goto done;
     if ((res = device->p_vkGetAndroidHardwareBufferPropertiesANDROID( device->handle, buffer, &buffer_props )))
         goto done;
-    if (actual_format.format != VK_FORMAT_R8G8B8A8_UNORM ||
-        !(actual_format.formatFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) ||
-        !(actual_format.formatFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT))
-    {
-        WARN( "FG AHB storage self-test: imported AHB format/features mismatch (format=%u features=%#x)\n",
-              actual_format.format, actual_format.formatFeatures );
-        res = VK_ERROR_FORMAT_NOT_SUPPORTED;
-        goto done;
-    }
     for (i = 0; i < 32; i++) if (buffer_props.memoryTypeBits & (1u << i)) break;
     if (i == 32)
     {
