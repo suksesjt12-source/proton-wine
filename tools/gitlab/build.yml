@@ -178,3 +178,14 @@ winehq-bot:
       -F "variables[MERGE_REQUEST_IID]=$CI_MERGE_REQUEST_IID"
       -F "variables[MERGE_REQUEST_PROJECT_PATH]=$CI_MERGE_REQUEST_PROJECT_PATH"
       "$CI_API_V4_URL/projects/6/trigger/pipeline" | jq -er .web_url
+
+# Compile the Android Vulkan presenter independently so failures in the FG probe
+# are visible without waiting for the complete multi-architecture Wine build.
+build-wineandroid-vulkan:
+  extends: .wine-build
+  rules:
+    - if: $CI_PIPELINE_SOURCE == 'merge_request_event'
+  tags:
+    - arm64-build
+  script:
+    - bash ./tools/gitlab/check-wineandroid-vulkan

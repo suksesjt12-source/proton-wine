@@ -74,7 +74,9 @@
 WINE_DEFAULT_DEBUG_CHANNEL(vulkan);
 
 /* Wine's vulkan.h is generated without the Android platform. */
+#define VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_USAGE_ANDROID ((VkStructureType)1000129000)
 #define VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID ((VkStructureType)1000129001)
+#define VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_FORMAT_PROPERTIES_ANDROID ((VkStructureType)1000129002)
 #define VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID ((VkStructureType)1000129003)
 #define VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID 0x00000400
 
@@ -85,6 +87,27 @@ typedef struct VkAndroidHardwareBufferPropertiesANDROID
     VkDeviceSize allocationSize;
     uint32_t memoryTypeBits;
 } VkAndroidHardwareBufferPropertiesANDROID;
+
+typedef struct VkAndroidHardwareBufferUsageANDROID
+{
+    VkStructureType sType;
+    void *pNext;
+    uint64_t androidHardwareBufferUsage;
+} VkAndroidHardwareBufferUsageANDROID;
+
+typedef struct VkAndroidHardwareBufferFormatPropertiesANDROID
+{
+    VkStructureType sType;
+    void *pNext;
+    VkFormat format;
+    uint64_t externalFormat;
+    VkFormatFeatureFlags formatFeatures;
+    VkComponentMapping samplerYcbcrConversionComponents;
+    VkSamplerYcbcrModelConversion suggestedYcbcrModel;
+    VkSamplerYcbcrRange suggestedYcbcrRange;
+    VkChromaLocation suggestedXChromaOffset;
+    VkChromaLocation suggestedYChromaOffset;
+} VkAndroidHardwareBufferFormatPropertiesANDROID;
 
 typedef struct VkImportAndroidHardwareBufferInfoANDROID
 {
@@ -105,6 +128,9 @@ static PFN_vkCreateInstance host_vkCreateInstance;
 static PFN_vkEnumerateDeviceExtensionProperties host_vkEnumerateDeviceExtensionProperties;
 static PFN_vkCreateDevice host_vkCreateDevice;
 static PFN_vkGetPhysicalDeviceProperties host_vkGetPhysicalDeviceProperties;
+static PFN_vkGetPhysicalDeviceQueueFamilyProperties host_vkGetPhysicalDeviceQueueFamilyProperties;
+static PFN_vkGetPhysicalDeviceFormatProperties host_vkGetPhysicalDeviceFormatProperties;
+static PFN_vkGetPhysicalDeviceImageFormatProperties2 host_vkGetPhysicalDeviceImageFormatProperties2;
 static PFN_vkGetPhysicalDeviceFeatures2 host_vkGetPhysicalDeviceFeatures2;
 static PFN_vkGetPhysicalDeviceFeatures2KHR host_vkGetPhysicalDeviceFeatures2KHR;
 static PFN_vkEnumeratePhysicalDevices host_vkEnumeratePhysicalDevices;
@@ -1293,6 +1319,15 @@ static VkResult android_vkCreateInstance( const VkInstanceCreateInfo *create_inf
         hal_vkGetDeviceProcAddr = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetDeviceProcAddr" );
     if (!res && !host_vkGetPhysicalDeviceProperties)
         host_vkGetPhysicalDeviceProperties = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetPhysicalDeviceProperties" );
+    if (!res && !host_vkGetPhysicalDeviceQueueFamilyProperties)
+        host_vkGetPhysicalDeviceQueueFamilyProperties = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetPhysicalDeviceQueueFamilyProperties" );
+    if (!res && !host_vkGetPhysicalDeviceFormatProperties)
+        host_vkGetPhysicalDeviceFormatProperties = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetPhysicalDeviceFormatProperties" );
+    if (!res && !host_vkGetPhysicalDeviceImageFormatProperties2)
+        host_vkGetPhysicalDeviceImageFormatProperties2 = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetPhysicalDeviceImageFormatProperties2" );
+    /* Vulkan 1.0 implementations expose the KHR alias when the instance extension is enabled. */
+    if (!res && !host_vkGetPhysicalDeviceImageFormatProperties2)
+        host_vkGetPhysicalDeviceImageFormatProperties2 = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetPhysicalDeviceImageFormatProperties2KHR" );
     if (!res)
     {
         struct render_info render = render_from_application( create_info->pApplicationInfo );
@@ -1306,6 +1341,406 @@ static VkResult android_vkCreateInstance( const VkInstanceCreateInfo *create_inf
     return res;
 }
 
+
+/* Frame-generation feasibility probe. This is telemetry only: it does not allocate images,
+ * create pipelines, submit compute work, or change presentation. */
+static void fg_probe_log_capabilities( VkPhysicalDevice physical_device )
+{
+    VkExtensionProperties *extensions = NULL;
+    uint32_t extension_count = 0;
+    BOOL ahb_memory = FALSE, external_memory = FALSE, semaphore_fd = FALSE, fence_fd = FALSE;
+    VkPhysicalDeviceProperties props;
+    VkFormatProperties format;
+    VkQueueFamilyProperties *queues = NULL;
+    uint32_t count = 0, i, graphics = 0, compute = 0, graphics_compute = 0;
+    BOOL rgba8_sampled = FALSE, rgba8_storage = FALSE;
+    BOOL ahb_rgba8_importable = FALSE, ahb_rgba8_exportable = FALSE;
+    VkExternalMemoryFeatureFlags ahb_memory_features = 0;
+
+    if (!get_host_device_extensions( physical_device, &extensions, &extension_count ))
+    {
+        ahb_memory = has_extension( extensions, extension_count, "VK_ANDROID_external_memory_android_hardware_buffer" );
+        external_memory = has_extension( extensions, extension_count, "VK_KHR_external_memory" );
+        semaphore_fd = has_extension( extensions, extension_count, "VK_KHR_external_semaphore_fd" );
+        fence_fd = has_extension( extensions, extension_count, "VK_KHR_external_fence_fd" );
+        TRACE( "FG probe: AHB external memory=%u external memory=%u semaphore fd=%u fence fd=%u\n",
+               ahb_memory, external_memory, semaphore_fd, fence_fd );
+        p__android_log_print( ANDROID_LOG_INFO, "wine",
+                              "FG probe: AHB external memory=%u external memory=%u semaphore fd=%u fence fd=%u",
+                              ahb_memory, external_memory, semaphore_fd, fence_fd );
+        free( extensions );
+    }
+
+    if (host_vkGetPhysicalDeviceProperties)
+    {
+        host_vkGetPhysicalDeviceProperties( physical_device, &props );
+        TRACE( "FG probe: GPU=%s vendor=%04x device=%04x api=%u.%u.%u\n",
+               debugstr_a(props.deviceName), props.vendorID, props.deviceID,
+               VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
+               VK_VERSION_PATCH(props.apiVersion) );
+        p__android_log_print( ANDROID_LOG_INFO, "wine",
+                              "FG probe: GPU=%s vendor=%04x device=%04x api=%u.%u.%u",
+                              props.deviceName, props.vendorID, props.deviceID,
+                              VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
+                              VK_VERSION_PATCH(props.apiVersion) );
+    }
+
+    if (host_vkGetPhysicalDeviceQueueFamilyProperties)
+    {
+        host_vkGetPhysicalDeviceQueueFamilyProperties( physical_device, &count, NULL );
+        if (count && (queues = calloc( count, sizeof(*queues) )))
+        {
+            host_vkGetPhysicalDeviceQueueFamilyProperties( physical_device, &count, queues );
+            for (i = 0; i < count; i++)
+            {
+                if (!queues[i].queueCount) continue;
+                if (queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) graphics++;
+                if (queues[i].queueFlags & VK_QUEUE_COMPUTE_BIT) compute++;
+                if ((queues[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) ==
+                    (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) graphics_compute++;
+            }
+            TRACE( "FG probe: queue families=%u graphics=%u compute=%u graphics+compute=%u\n",
+                   count, graphics, compute, graphics_compute );
+            free( queues );
+        }
+    }
+
+    if (host_vkGetPhysicalDeviceFormatProperties)
+    {
+        host_vkGetPhysicalDeviceFormatProperties( physical_device, VK_FORMAT_R8G8B8A8_UNORM, &format );
+        rgba8_sampled = !!(format.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
+        rgba8_storage = !!(format.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT);
+        TRACE( "FG probe: RGBA8 optimal sampled=%u storage=%u\n", rgba8_sampled, rgba8_storage );
+        p__android_log_print( ANDROID_LOG_INFO, "wine",
+                              "FG probe: RGBA8 optimal sampled=%u storage=%u queues(gfx=%u compute=%u shared=%u)",
+                              rgba8_sampled, rgba8_storage, graphics, compute, graphics_compute );
+    }
+
+    /* Extension presence alone does not prove that the driver can import an AHardwareBuffer
+     * with the image usage required by an FG output. Ask the ICD about this exact format/usage. */
+    if (ahb_memory && host_vkGetPhysicalDeviceImageFormatProperties2)
+    {
+        VkPhysicalDeviceExternalImageFormatInfo external_info =
+        {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO,
+            .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID,
+        };
+        VkPhysicalDeviceImageFormatInfo2 image_info =
+        {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+            .pNext = &external_info,
+            .format = VK_FORMAT_R8G8B8A8_UNORM,
+            .type = VK_IMAGE_TYPE_2D,
+            .tiling = VK_IMAGE_TILING_OPTIMAL,
+            .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT,
+            .flags = 0,
+        };
+        VkExternalImageFormatProperties external_props =
+        {
+            .sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES,
+        };
+        VkImageFormatProperties2 image_props =
+        {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,
+            .pNext = &external_props,
+        };
+        VkResult query_res = host_vkGetPhysicalDeviceImageFormatProperties2( physical_device, &image_info, &image_props );
+
+        if (!query_res)
+        {
+            ahb_memory_features = external_props.externalMemoryProperties.externalMemoryFeatures;
+            ahb_rgba8_importable = !!(ahb_memory_features & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT);
+            ahb_rgba8_exportable = !!(ahb_memory_features & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT);
+        }
+        TRACE( "FG probe: AHB RGBA8 sampled+storage query=%d importable=%u exportable=%u compatible=%#x\n",
+               query_res, ahb_rgba8_importable, ahb_rgba8_exportable,
+               external_props.externalMemoryProperties.compatibleHandleTypes );
+        p__android_log_print( ANDROID_LOG_INFO, "wine",
+                              "FG probe: AHB RGBA8 sampled+storage query=%d importable=%u exportable=%u compatible=%#x",
+                              query_res, ahb_rgba8_importable, ahb_rgba8_exportable,
+                              external_props.externalMemoryProperties.compatibleHandleTypes );
+    }
+    else
+        TRACE( "FG probe: AHB RGBA8 sampled+storage query unavailable (AHB extension=%u proc=%u)\n",
+               ahb_memory, !!host_vkGetPhysicalDeviceImageFormatProperties2 );
+}
+
+/* Opt-in AHardwareBuffer allocation/import smoke test. Disabled unless explicitly requested,
+ * so normal game startup and presentation are unchanged. This validates the presenter's existing
+ * framebuffer+sampled AHB path; it does not yet validate storage-image usage for FG output. */
+static void fg_probe_test_ahb_import( struct device *device )
+{
+    const char *env = getenv( "WINE_ANDROID_FG_AHB_SELFTEST" );
+    AHardwareBuffer_Desc desc =
+    {
+        .width = 64,
+        .height = 64,
+        .layers = 1,
+        .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+        .usage = AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
+                 AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY,
+    };
+    VkExternalMemoryImageCreateInfo external_info =
+    {
+        .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
+        .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID,
+    };
+    VkImageCreateInfo image_info =
+    {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .pNext = &external_info,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent = {64, 64, 1},
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    VkAndroidHardwareBufferPropertiesANDROID buffer_props =
+    {
+        .sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID,
+    };
+    VkMemoryDedicatedAllocateInfo dedicated_info =
+    {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+    };
+    VkImportAndroidHardwareBufferInfoANDROID import_info =
+    {
+        .sType = VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID,
+        .pNext = &dedicated_info,
+    };
+    VkMemoryAllocateInfo alloc_info =
+    {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .pNext = &import_info,
+    };
+    AHardwareBuffer *buffer = NULL;
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkResult res = VK_SUCCESS;
+    uint32_t i;
+
+    if (!env || strcmp( env, "1" )) return;
+    if (!device->has_swapchain || !device->p_vkCreateImage || !device->p_vkDestroyImage ||
+        !device->p_vkGetAndroidHardwareBufferPropertiesANDROID || !device->p_vkBindImageMemory ||
+        !device->p_vkAllocateMemory || !device->p_vkFreeMemory)
+    {
+        WARN( "FG AHB self-test skipped: swapchain/import functions unavailable\n" );
+        return;
+    }
+
+    if (pAHardwareBuffer_allocate( &desc, &buffer ))
+    {
+        res = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        WARN( "FG AHB self-test: AHardwareBuffer_allocate failed\n" );
+        goto done;
+    }
+    if ((res = device->p_vkCreateImage( device->handle, &image_info, NULL, &image ))) goto done;
+    if ((res = device->p_vkGetAndroidHardwareBufferPropertiesANDROID( device->handle, buffer, &buffer_props )))
+        goto done;
+    if (actual_format.format != VK_FORMAT_R8G8B8A8_UNORM ||
+        !(actual_format.formatFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) ||
+        !(actual_format.formatFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT))
+    {
+        WARN( "FG AHB storage self-test: imported AHB format/features mismatch (format=%u features=%#x)\n",
+              actual_format.format, actual_format.formatFeatures );
+        res = VK_ERROR_FORMAT_NOT_SUPPORTED;
+        goto done;
+    }
+    for (i = 0; i < 32; i++) if (buffer_props.memoryTypeBits & (1u << i)) break;
+    if (i == 32)
+    {
+        res = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        goto done;
+    }
+
+    dedicated_info.image = image;
+    import_info.buffer = buffer;
+    alloc_info.allocationSize = buffer_props.allocationSize;
+    alloc_info.memoryTypeIndex = i;
+    if ((res = device->p_vkAllocateMemory( device->handle, &alloc_info, NULL, &memory ))) goto done;
+    if ((res = device->p_vkBindImageMemory( device->handle, image, memory, 0 ))) goto done;
+
+done:
+    if (image) device->p_vkDestroyImage( device->handle, image, NULL );
+    if (memory) device->p_vkFreeMemory( device->handle, memory, NULL );
+    if (buffer) pAHardwareBuffer_release( buffer );
+    if (res)
+        WARN( "FG AHB self-test: import/bind failed, VkResult %d\n", res );
+    else
+    {
+        TRACE( "FG AHB self-test: allocation, Vulkan import and image bind succeeded (64x64 RGBA8)\n" );
+        p__android_log_print( ANDROID_LOG_INFO, "wine",
+                              "FG AHB self-test: allocation, Vulkan import and image bind succeeded (64x64 RGBA8)" );
+    }
+}
+
+/* Opt-in storage-image AHardwareBuffer import test. The allocator usage is queried
+ * from the ICD for the exact RGBA8 sampled+storage image parameters; no usage bits are guessed. */
+static void fg_probe_test_ahb_storage_import( VkPhysicalDevice physical_device, struct device *device )
+{
+    const char *env = getenv( "WINE_ANDROID_FG_AHB_STORAGE_SELFTEST" );
+    VkPhysicalDeviceExternalImageFormatInfo external_format =
+    {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO,
+        .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID,
+    };
+    VkPhysicalDeviceImageFormatInfo2 format_info =
+    {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+        .pNext = &external_format,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .type = VK_IMAGE_TYPE_2D,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT,
+    };
+    VkAndroidHardwareBufferUsageANDROID ahb_usage =
+    {
+        .sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_USAGE_ANDROID,
+    };
+    VkExternalImageFormatProperties external_props =
+    {
+        .sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES,
+        .pNext = &ahb_usage,
+    };
+    VkImageFormatProperties2 format_props =
+    {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,
+        .pNext = &external_props,
+    };
+    AHardwareBuffer_Desc desc =
+    {
+        .width = 64,
+        .height = 64,
+        .layers = 1,
+        .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+    };
+    VkExternalMemoryImageCreateInfo external_image =
+    {
+        .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
+        .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID,
+    };
+    VkImageCreateInfo image_info =
+    {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .pNext = &external_image,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent = {64, 64, 1},
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    VkAndroidHardwareBufferFormatPropertiesANDROID actual_format =
+    {
+        .sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_FORMAT_PROPERTIES_ANDROID,
+    };
+    VkAndroidHardwareBufferPropertiesANDROID buffer_props =
+    {
+        .sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID,
+        .pNext = &actual_format,
+    };
+    VkMemoryDedicatedAllocateInfo dedicated_info =
+    {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+    };
+    VkImportAndroidHardwareBufferInfoANDROID import_info =
+    {
+        .sType = VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID,
+        .pNext = &dedicated_info,
+    };
+    VkMemoryAllocateInfo alloc_info =
+    {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .pNext = &import_info,
+    };
+    AHardwareBuffer *buffer = NULL;
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkResult res;
+    uint32_t i;
+
+    if (!env || strcmp( env, "1" )) return;
+    if (!device->has_swapchain || !host_vkGetPhysicalDeviceImageFormatProperties2 ||
+        !device->p_vkCreateImage || !device->p_vkDestroyImage ||
+        !device->p_vkGetAndroidHardwareBufferPropertiesANDROID || !device->p_vkBindImageMemory ||
+        !device->p_vkAllocateMemory || !device->p_vkFreeMemory)
+    {
+        WARN( "FG AHB storage self-test skipped: required Vulkan functions unavailable\n" );
+        return;
+    }
+
+    res = host_vkGetPhysicalDeviceImageFormatProperties2( physical_device, &format_info, &format_props );
+    if (res)
+    {
+        WARN( "FG AHB storage self-test skipped: sampled+storage external image query failed, VkResult %d\n", res );
+        return;
+    }
+    if (!(external_props.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) ||
+        !ahb_usage.androidHardwareBufferUsage)
+    {
+        WARN( "FG AHB storage self-test skipped: AHB image is not importable or returned no usage flags (usage=%#llx)\n",
+              (unsigned long long)ahb_usage.androidHardwareBufferUsage );
+        return;
+    }
+
+    desc.usage = ahb_usage.androidHardwareBufferUsage;
+    if (pAHardwareBuffer_allocate( &desc, &buffer ))
+    {
+        WARN( "FG AHB storage self-test: AHardwareBuffer_allocate failed (usage=%#llx)\n",
+              (unsigned long long)desc.usage );
+        return;
+    }
+    if ((res = device->p_vkCreateImage( device->handle, &image_info, NULL, &image ))) goto done;
+    if ((res = device->p_vkGetAndroidHardwareBufferPropertiesANDROID( device->handle, buffer, &buffer_props )))
+        goto done;
+    if (actual_format.format != VK_FORMAT_R8G8B8A8_UNORM ||
+        (actual_format.formatFeatures & (VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) !=
+        (VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT))
+    {
+        WARN( "FG AHB storage self-test: imported format/features mismatch (format=%u features=%#x)\n",
+              actual_format.format, actual_format.formatFeatures );
+        res = VK_ERROR_FORMAT_NOT_SUPPORTED;
+        goto done;
+    }
+    for (i = 0; i < 32; i++) if (buffer_props.memoryTypeBits & (1u << i)) break;
+    if (i == 32)
+    {
+        res = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        goto done;
+    }
+
+    dedicated_info.image = image;
+    import_info.buffer = buffer;
+    alloc_info.allocationSize = buffer_props.allocationSize;
+    alloc_info.memoryTypeIndex = i;
+    if ((res = device->p_vkAllocateMemory( device->handle, &alloc_info, NULL, &memory ))) goto done;
+    if ((res = device->p_vkBindImageMemory( device->handle, image, memory, 0 ))) goto done;
+
+done:
+    if (image) device->p_vkDestroyImage( device->handle, image, NULL );
+    if (memory) device->p_vkFreeMemory( device->handle, memory, NULL );
+    if (buffer) pAHardwareBuffer_release( buffer );
+    if (res)
+        WARN( "FG AHB storage self-test: import/bind failed, VkResult %d (AHB usage=%#llx)\n",
+              res, (unsigned long long)desc.usage );
+    else
+    {
+        TRACE( "FG AHB storage self-test: sampled+storage image allocation, import and bind succeeded (64x64 RGBA8, usage=%#llx)\n",
+               (unsigned long long)desc.usage );
+        p__android_log_print( ANDROID_LOG_INFO, "wine",
+                              "FG AHB storage self-test: sampled+storage image import/bind succeeded (64x64 RGBA8, usage=%#llx)",
+                              (unsigned long long)desc.usage );
+    }
+}
 
 /* Devices */
 
@@ -1396,6 +1831,7 @@ static VkResult android_vkCreateDevice( VkPhysicalDevice physical_device, const 
     free( host );
     if (res) return res;
 
+    fg_probe_log_capabilities( physical_device );
     if (!(device = calloc( 1, sizeof(*device) ))) return VK_SUCCESS;
     device->handle = *ret;
     device->render = render_lookup( render_physical_devices, &render_physical_device_next, physical_device );
@@ -1443,6 +1879,8 @@ static VkResult android_vkCreateDevice( VkPhysicalDevice physical_device, const 
     pthread_mutex_unlock( &devices_lock );
     TRACE( "device %p (swapchain=%u present_wait=%u present_wait2=%u)\n",
            device->handle, device->has_swapchain, device->has_present_wait, device->has_present_wait2 );
+    fg_probe_test_ahb_import( device );
+    fg_probe_test_ahb_storage_import( physical_device, device );
     return VK_SUCCESS;
 }
 

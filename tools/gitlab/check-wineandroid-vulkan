@@ -1,0 +1,19 @@
+#!/bin/bash
+
+# Targeted compile check for wineandroid.drv on the project's ARM64 build runner.
+# Uses the same configure flags as tools/gitlab/build-linux-arm64.
+
+set -Eeuxo pipefail
+
+PATH=/usr/local/llvm-mingw/bin:$PATH
+
+./tools/make_requests
+./tools/make_specfiles
+./tools/make_makefiles
+autoreconf -f
+
+cd build64
+../configure -q -C --enable-werror --enable-archs=i386,x86_64,aarch64,arm64ec,arm --with-mingw=clang CC=clang
+
+# Build only the Android driver, including vulkan.c, with warnings treated as errors.
+make -C dlls/wineandroid.drv V=1
