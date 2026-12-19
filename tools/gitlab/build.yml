@@ -188,4 +188,4 @@ build-wineandroid-vulkan:
   tags:
     - arm64-build
   script:
-    - ./tools/gitlab/check-wineandroid-vulkan
+    - bash ./tools/gitlab/check-wineandroid-vulkan
