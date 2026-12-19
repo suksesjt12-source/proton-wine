@@ -1642,20 +1642,20 @@ static void fg_probe_test_ahb_storage_import( VkPhysicalDevice physical_device, 
         !device->p_vkGetAndroidHardwareBufferPropertiesANDROID || !device->p_vkBindImageMemory ||
         !device->p_vkAllocateMemory || !device->p_vkFreeMemory)
     {
-        WARN( "FG AHB storage self-test skipped: required Vulkan functions unavailable\\n" );
+        WARN( "FG AHB storage self-test skipped: required Vulkan functions unavailable\n" );
         return;
     }
 
     res = host_vkGetPhysicalDeviceImageFormatProperties2( physical_device, &format_info, &format_props );
     if (res)
     {
-        WARN( "FG AHB storage self-test skipped: sampled+storage external image query failed, VkResult %d\\n", res );
+        WARN( "FG AHB storage self-test skipped: sampled+storage external image query failed, VkResult %d\n", res );
         return;
     }
     if (!(external_props.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) ||
         !ahb_usage.androidHardwareBufferUsage)
     {
-        WARN( "FG AHB storage self-test skipped: AHB image is not importable or returned no usage flags (usage=%#llx)\\n",
+        WARN( "FG AHB storage self-test skipped: AHB image is not importable or returned no usage flags (usage=%#llx)\n",
               (unsigned long long)ahb_usage.androidHardwareBufferUsage );
         return;
     }
@@ -1663,7 +1663,7 @@ static void fg_probe_test_ahb_storage_import( VkPhysicalDevice physical_device, 
     desc.usage = ahb_usage.androidHardwareBufferUsage;
     if (pAHardwareBuffer_allocate( &desc, &buffer ))
     {
-        WARN( "FG AHB storage self-test: AHardwareBuffer_allocate failed (usage=%#llx)\\n",
+        WARN( "FG AHB storage self-test: AHardwareBuffer_allocate failed (usage=%#llx)\n",
               (unsigned long long)desc.usage );
         return;
     }
@@ -1689,11 +1689,11 @@ done:
     if (memory) device->p_vkFreeMemory( device->handle, memory, NULL );
     if (buffer) pAHardwareBuffer_release( buffer );
     if (res)
-        WARN( "FG AHB storage self-test: import/bind failed, VkResult %d (AHB usage=%#llx)\\n",
+        WARN( "FG AHB storage self-test: import/bind failed, VkResult %d (AHB usage=%#llx)\n",
               res, (unsigned long long)desc.usage );
     else
     {
-        TRACE( "FG AHB storage self-test: sampled+storage image allocation, import and bind succeeded (64x64 RGBA8, usage=%#llx)\\n",
+        TRACE( "FG AHB storage self-test: sampled+storage image allocation, import and bind succeeded (64x64 RGBA8, usage=%#llx)\n",
                (unsigned long long)desc.usage );
         p__android_log_print( ANDROID_LOG_INFO, "wine",
                               "FG AHB storage self-test: sampled+storage image import/bind succeeded (64x64 RGBA8, usage=%#llx)",
