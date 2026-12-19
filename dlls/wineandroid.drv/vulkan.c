@@ -1325,6 +1325,9 @@ static VkResult android_vkCreateInstance( const VkInstanceCreateInfo *create_inf
         host_vkGetPhysicalDeviceFormatProperties = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetPhysicalDeviceFormatProperties" );
     if (!res && !host_vkGetPhysicalDeviceImageFormatProperties2)
         host_vkGetPhysicalDeviceImageFormatProperties2 = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetPhysicalDeviceImageFormatProperties2" );
+    /* Vulkan 1.0 implementations expose the KHR alias when the instance extension is enabled. */
+    if (!res && !host_vkGetPhysicalDeviceImageFormatProperties2)
+        host_vkGetPhysicalDeviceImageFormatProperties2 = (void *)host_vkGetInstanceProcAddr( *instance, "vkGetPhysicalDeviceImageFormatProperties2KHR" );
     if (!res)
     {
         struct render_info render = render_from_application( create_info->pApplicationInfo );
